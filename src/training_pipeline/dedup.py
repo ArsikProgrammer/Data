@@ -2,13 +2,14 @@ from __future__ import annotations
 
 import hashlib
 import re
+import unicodedata
 
 _WORD = re.compile(r"[^\W_]+", re.UNICODE)
 _MAX_HASH = (1 << 64) - 1
 
 
 def normalize_words(text: str) -> list[str]:
-    return _WORD.findall(text.lower())
+    return _WORD.findall(unicodedata.normalize("NFKC", text).lower())
 
 
 def normalize_text(text: str) -> str:

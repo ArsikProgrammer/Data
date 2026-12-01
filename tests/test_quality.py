@@ -37,3 +37,27 @@ def test_repeated_lines_fail_uniqueness() -> None:
     results = run_quality_rules(repeated, QualityConfig())
     by_name = {result.name: result for result in results}
     assert not by_name["unique_line_ratio"].passed
+
+
+def test_caps_rule_detects_shouting() -> None:
+    shouting = GOOD_TEXT + " " + " ".join(["СРОЧНО"] * 40)
+    results = run_quality_rules(shouting, QualityConfig())
+    by_name = {result.name: result for result in results}
+    assert not by_name["gopher_caps_word_ratio"].passed
+
+
+def test_compression_rule_detects_repetition() -> None:
+    repeated = "Одна и та же фраза повторяется снова и снова, и так далее по кругу. " * 30
+    results = run_quality_rules(repeated, QualityConfig())
+    by_name = {result.name: result for result in results}
+    assert not by_name["repetition_compression"].passed
+
+
+def test_stopword_rule_applies_by_language() -> None:
+    gibberish = " ".join(f"слово{index}" for index in range(120))
+    results = run_quality_rules(gibberish, QualityConfig(), lang="ru")
+    by_name = {result.name: result for result in results}
+    assert not by_name["stopword_ratio"].passed
+    short_results = run_quality_rules(GOOD_TEXT, QualityConfig(), lang="ru")
+    short_by_name = {result.name: result for result in short_results}
+    assert short_by_name["stopword_ratio"].detail == "not_applicable"

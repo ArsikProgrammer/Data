@@ -32,3 +32,40 @@ def test_english_text_is_not_kazakh(identifier, repo_root: Path) -> None:
 def test_empty_text_is_undefined(identifier) -> None:
     lang, _ = identifier.identify("   ", allowed=["ru", "kk", "en"])
     assert lang == "und"
+
+
+def test_analyze_document_reports_paragraphs(identifier, repo_root: Path) -> None:
+    text = (repo_root / "examples/sample_corpus/ru_article.txt").read_text(encoding="utf-8")
+    analysis = identifier.analyze_document(text, allowed=["ru", "kk", "en"])
+    assert analysis["lang"] == "ru"
+    assert analysis["paragraph_count"] >= 2
+    assert analysis["language_share"]["ru"] >= 0.6
+    assert analysis["mixed"] is False
+
+
+def test_analyze_document_detects_code_switching(identifier) -> None:
+    kazakh_paragraph = (
+        "Көктем келгенде қала өзгереді: көшелерде гүлдер ашылады, балалар алаңда ойнайды, "
+        "ал үлкендер саябақта серуендейді. Мектеп оқушылары сабаққа асығады, мұғалімдер "
+        "жаңа тақырыпты түсіндіреді. Біздің отбасы демалыс күндері тауға шығуды жақсы көреді."
+    )
+    english_paragraph = (
+        "This report describes the annual conference, its sessions and the main results."
+    )
+    analysis = identifier.analyze_document(
+        kazakh_paragraph + "\n\n" + english_paragraph, allowed=["ru", "kk", "en"]
+    )
+    assert analysis["lang"] == "kk"
+    assert analysis["mixed"] is True
+    assert "en" in analysis["language_share"]
+
+
+def test_split_paragraphs_handles_blocks_and_lines() -> None:
+    from training_pipeline.lid import split_paragraphs
+
+    blocks = "Первый абзац достаточно длинный для проверки работы алгоритма деления текста.\n\n" \
+             "Второй абзац тоже достаточно длинный и содержит нормальные предложения."
+    assert len(split_paragraphs(blocks)) == 2
+    lines = "Первая строка достаточно длинная для проверки работы алгоритма деления.\n" \
+            "Вторая строка тоже достаточно длинная и содержит нормальные предложения."
+    assert len(split_paragraphs(lines)) == 2

@@ -7,6 +7,15 @@ from pathlib import Path
 
 _WORD = re.compile(r"[^\W\d_]+", re.UNICODE)
 _KEEP = re.compile(r"[^\W_]+", re.UNICODE)
+_PARAGRAPH = re.compile(r"\n\s*\n+")
+
+
+def split_paragraphs(text: str, min_chars: int = 60) -> list[str]:
+    blocks = [block.strip() for block in _PARAGRAPH.split(text)]
+    blocks = [block for block in blocks if len(block) >= min_chars]
+    if len(blocks) < 2:
+        blocks = [line.strip() for line in text.splitlines() if len(line.strip()) >= min_chars]
+    return blocks
 
 SCRIPT_RANGES: dict[str, tuple[tuple[int, int], ...]] = {
     "cyrillic": ((0x0400, 0x052F), (0x2DE0, 0x2DFF), (0xA640, 0xA69F)),
@@ -101,6 +110,48 @@ class CharNgramIdentifier:
         if scores[best_lang] < min_score:
             return "und", scores
         return best_lang, scores
+
+    def analyze_document(
+        self,
+        text: str,
+        allowed: list[str] | None = None,
+        min_score: float = 0.15,
+        min_paragraph_chars: int = 60,
+    ) -> dict[str, object]:
+        lang, scores = self.identify(text, allowed, min_score)
+        paragraphs = split_paragraphs(text, min_paragraph_chars)
+        total_chars = sum(len(paragraph) for paragraph in paragraphs)
+        language_chars: dict[str, int] = {}
+        paragraph_langs: dict[str, int] = {}
+        for paragraph in paragraphs:
+            paragraph_lang, _ = self.identify(paragraph, allowed, min_score)
+            if paragraph_lang == "und":
+                continue
+            paragraph_langs[paragraph_lang] = paragraph_langs.get(paragraph_lang, 0) + 1
+            language_chars[paragraph_lang] = (
+                language_chars.get(paragraph_lang, 0) + len(paragraph)
+            )
+        share = (
+            {
+                paragraph_lang: round(chars / total_chars, 4)
+                for paragraph_lang, chars in language_chars.items()
+            }
+            if total_chars
+            else {}
+        )
+        if lang == "und" and share:
+            best = max(share, key=share.get)
+            if share[best] >= 0.6:
+                lang = best
+        mixed = bool(share) and max(share.values()) < 0.8
+        return {
+            "lang": lang,
+            "scores": scores,
+            "paragraph_count": len(paragraphs),
+            "paragraph_langs": paragraph_langs,
+            "language_share": share,
+            "mixed": mixed,
+        }
 
 
 def _unit(vector: dict[str, float]) -> dict[str, float]:

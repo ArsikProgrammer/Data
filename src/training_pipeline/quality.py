@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import re
+import zlib
 from dataclasses import dataclass, asdict
 from typing import Any
 
@@ -10,6 +11,21 @@ _WORD = re.compile(r"[^\W\d_]+(?:[-'][^\W\d_]+)*", re.UNICODE)
 _SENTENCE_SPLIT = re.compile(r"[.!?…]+")
 _TERMINAL = re.compile(r"[.!?…\"»)]$")
 _BULLET = re.compile(r"^\s*(?:[-*•–—]|\d+[.)])\s+")
+
+STOPWORDS: dict[str, frozenset[str]] = {
+    "ru": frozenset(
+        "и в во не на что он она оно они мы вы ты я с со как а но да это был была "
+        "были быть по из у к о об от за для же ли бы до при без через".split()
+    ),
+    "kk": frozenset(
+        "және бұл мен сен ол біз сіз олар да де та те емес бар жоқ үшін болып "
+        "болды болған қалай не неде кейін дейін оның олардың".split()
+    ),
+    "en": frozenset(
+        "the a an and or but of to in on at for with by from is are was were be "
+        "been it this that these those as not have has had he she they we you i".split()
+    ),
+}
 
 
 @dataclass
@@ -34,7 +50,9 @@ def sentence_list(text: str) -> list[str]:
     return [chunk for chunk in _SENTENCE_SPLIT.split(text) if chunk.strip()]
 
 
-def run_quality_rules(text: str, config: QualityConfig) -> list[RuleResult]:
+def run_quality_rules(
+    text: str, config: QualityConfig, lang: str | None = None
+) -> list[RuleResult]:
     results: list[RuleResult] = []
     words = word_list(text)
     lines = text_lines(text)
@@ -113,6 +131,35 @@ def run_quality_rules(text: str, config: QualityConfig) -> list[RuleResult]:
         unique_line_ratio >= config.min_unique_line_ratio,
         f"{unique_line_ratio:.2f}",
     )
+    caps_words = sum(1 for word in words if len(word) >= 3 and word.isupper())
+    caps_ratio = caps_words / word_count if word_count else 0.0
+    check(
+        "gopher_caps_word_ratio",
+        caps_ratio <= config.max_caps_word_ratio,
+        f"{caps_ratio:.2f}",
+    )
+    raw_bytes = text.encode("utf-8")
+    if len(raw_bytes) >= config.compression_min_chars:
+        compression_ratio = len(zlib.compress(raw_bytes, 6)) / len(raw_bytes)
+        check(
+            "repetition_compression",
+            compression_ratio >= config.min_compression_ratio,
+            f"{compression_ratio:.3f}",
+        )
+    else:
+        check("repetition_compression", True, "short")
+    stopwords = STOPWORDS.get(lang or "")
+    if stopwords is not None and word_count >= config.stopword_min_words:
+        stopword_ratio = (
+            sum(1 for word in words if word.lower() in stopwords) / word_count
+        )
+        check(
+            "stopword_ratio",
+            stopword_ratio >= config.min_stopword_ratio,
+            f"{stopword_ratio:.3f}",
+        )
+    else:
+        check("stopword_ratio", True, "not_applicable")
     return results
 
 

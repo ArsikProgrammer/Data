@@ -109,3 +109,7 @@ def test_build_sampling_deterministic_and_versioned(tmp_path: Path) -> None:
     assert ids1 == ids2
     assert first["sampler"] == {"name": "weighted-a-res", "version": 1}
     assert second["sampler"] == first["sampler"]
+    assert first["config_hash"] == second["config_hash"]
+    assert len(first["config_hash"]) == 16
+    assert first["input_hash"] == second["input_hash"]
+    assert len(first["input_hash"]) == 16

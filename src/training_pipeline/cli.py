@@ -151,24 +151,53 @@ def cmd_curate(args: argparse.Namespace) -> None:
             counts["rejected_license"] += 1
             continue
 
-        lang, lid_scores = identifier.identify(text, allowed=config.languages)
+        analysis = identifier.analyze_document(
+            text,
+            allowed=config.languages,
+            min_score=config.lid.min_score,
+            min_paragraph_chars=config.lid.min_paragraph_chars,
+        )
+        lang = str(analysis["lang"])
+        language_share = dict(analysis["language_share"])
         db.document_update(doc_id, lang=lang)
         db.event_add(
-            doc_id, "curate", "lid", lang != "und", detail=json.dumps(lid_scores)
+            doc_id, "curate", "lid", lang != "und", detail=json.dumps(analysis["scores"])
         )
         if config.strict_languages and lang == "und":
             db.document_update(doc_id, status="rejected")
             counts["rejected_lang"] += 1
             continue
+        target_share = language_share.get(lang)
+        if (
+            target_share is not None
+            and int(analysis["paragraph_count"]) >= 2
+            and target_share < config.lid.mixed_share_min
+        ):
+            db.document_update(doc_id, status="rejected")
+            db.event_add(
+                doc_id,
+                "curate",
+                "lid_mixed",
+                False,
+                value=target_share,
+                detail=json.dumps(language_share),
+            )
+            counts["rejected_mixed"] += 1
+            continue
 
-        rule_results = run_quality_rules(text, config.quality)
+        rule_results = run_quality_rules(text, config.quality, lang=lang)
         score = quality_score(rule_results)
         db.document_update(
             doc_id,
             quality_score=score,
             scores=json.dumps(
                 {
-                    "lid": lid_scores,
+                    "lid": {
+                        "scores": analysis["scores"],
+                        "language_share": language_share,
+                        "mixed": analysis["mixed"],
+                        "paragraph_count": analysis["paragraph_count"],
+                    },
                     "quality": [result.as_dict() for result in rule_results],
                 },
                 ensure_ascii=False,

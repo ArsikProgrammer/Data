@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import hashlib
 import json
 import random
 import re
@@ -123,6 +124,15 @@ def build_dataset(
         chosen.append(index)
         estimated_tokens += estimate_tokens(texts[index])
 
+    config_hash = hashlib.sha256(
+        json.dumps(config.to_dict(), sort_keys=True, ensure_ascii=False).encode("utf-8")
+    ).hexdigest()[:16]
+    input_hash = hashlib.sha256(
+        "\n".join(
+            sorted(documents[index]["sha256"] for index in chosen)
+        ).encode("utf-8")
+    ).hexdigest()[:16]
+
     out_path = Path(out_dir)
     out_path.mkdir(parents=True, exist_ok=True)
     train_path = out_path / "train.jsonl"
@@ -193,6 +203,8 @@ def build_dataset(
         else None,
         "judge_summary": judge_summary,
         "sampler": {"name": SAMPLER_NAME, "version": SAMPLER_VERSION},
+        "config_hash": config_hash,
+        "input_hash": input_hash,
         "needs": needs,
         "license_summary": dict(license_counter),
         "tag_summary": dict(tag_counter),

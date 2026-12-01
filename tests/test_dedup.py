@@ -16,6 +16,10 @@ def test_exact_hash_ignores_case_and_punctuation() -> None:
     assert exact_hash("Привет, мир!") == exact_hash("привет мир")
 
 
+def test_nfkc_normalization_equates_ligatures() -> None:
+    assert exact_hash("ﬁle and text") == exact_hash("file and text")
+
+
 def test_near_duplicate_detected() -> None:
     base = _text()
     words = base.split()

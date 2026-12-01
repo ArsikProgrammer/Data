@@ -20,6 +20,11 @@ class QualityConfig:
     min_sentences: int = 3
     max_brace_ratio: float = 0.1
     min_unique_line_ratio: float = 0.7
+    max_caps_word_ratio: float = 0.2
+    min_stopword_ratio: float = 0.05
+    min_compression_ratio: float = 0.15
+    compression_min_chars: int = 600
+    stopword_min_words: int = 100
 
 
 @dataclass
@@ -27,7 +32,14 @@ class DedupConfig:
     shingle_size: int = 5
     num_hashes: int = 128
     bands: int = 16
-    threshold: float = 0.8
+    threshold: float = 0.72
+
+
+@dataclass
+class LidConfig:
+    min_score: float = 0.15
+    min_paragraph_chars: int = 60
+    mixed_share_min: float = 0.6
 
 
 @dataclass
@@ -68,12 +80,16 @@ class Config:
             "PDM-1.0",
             "MIT",
             "Apache-2.0",
+            "BSD-3-Clause",
+            "MPL-2.0",
+            "Unlicense",
         ]
     )
     user_agent: str = "training-pipeline/0.1 (language data curation)"
     politeness_delay: float = 0.5
     quality: QualityConfig = field(default_factory=QualityConfig)
     dedup: DedupConfig = field(default_factory=DedupConfig)
+    lid: LidConfig = field(default_factory=LidConfig)
     diagnose: DiagnoseConfig = field(default_factory=DiagnoseConfig)
     build: BuildConfig = field(default_factory=BuildConfig)
     judge: JudgeConfig = field(default_factory=JudgeConfig)
