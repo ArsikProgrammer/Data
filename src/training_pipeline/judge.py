@@ -3,6 +3,7 @@ from __future__ import annotations
 import hashlib
 import json
 import re
+from concurrent.futures import ThreadPoolExecutor, as_completed
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Callable, Protocol
@@ -131,14 +132,14 @@ class Judge:
         self.rubric = RUBRICS[rubric_version]
         self.max_chars = max_chars
 
-    def _cache_key(self, text: str) -> str:
+    def cache_key(self, text: str) -> str:
         normalized = " ".join(text.split())
         digest = hashlib.sha256(normalized.encode("utf-8")).hexdigest()
         key_source = f"{self.client.model}|{self.rubric.version}|{digest}"
         return hashlib.sha256(key_source.encode("utf-8")).hexdigest()
 
     def evaluate(self, text: str) -> tuple[float, dict[str, int], bool] | None:
-        key = self._cache_key(text)
+        key = self.cache_key(text)
         if self.cache is not None:
             cached = self.cache.get(key)
             if cached is not None:
@@ -170,48 +171,120 @@ def judge_documents(
     documents: list[dict[str, Any]],
     rubric_version: str = RUBRIC_VERSION_DEFAULT,
     max_chars: int = 4000,
+    workers: int = 4,
     progress: Callable[[int, int], None] | None = None,
 ) -> dict[str, Any]:
-    judge = Judge(client, DbJudgeCache(db), rubric_version, max_chars)
+    judge = Judge(client, cache=None, rubric_version=rubric_version, max_chars=max_chars)
+    cache = DbJudgeCache(db)
     judged = 0
     skipped = 0
     errors = 0
     cached_responses = 0
     scores: list[float] = []
-    total = len(documents)
-    for index, document in enumerate(documents, start=1):
+    cache_buffer: list[tuple[str, str]] = []
+    judgment_buffer: list[dict[str, Any]] = []
+
+    def flush() -> None:
+        nonlocal cache_buffer, judgment_buffer
+        if cache_buffer:
+            db.cache_set_many(cache_buffer)
+            cache_buffer = []
+        if judgment_buffer:
+            db.judgment_add_many(judgment_buffer)
+            judgment_buffer = []
+
+    pending: list[tuple[dict[str, Any], str, str]] = []
+    for document in documents:
         doc_id = int(document["id"])
         if db.judgment_exists(doc_id, client.model, rubric_version):
             skipped += 1
-        else:
-            path = document.get("path_text")
-            text = Path(path).read_text(encoding="utf-8") if path else ""
-            if not text.strip():
+            continue
+        path = document.get("path_text")
+        text = Path(path).read_text(encoding="utf-8") if path else ""
+        if not text.strip():
+            errors += 1
+            continue
+        key = judge.cache_key(text)
+        cached_response = cache.get(key)
+        if cached_response is not None:
+            values = parse_scores(cached_response, judge.rubric)
+            if values is None:
                 errors += 1
             else:
-                result = judge.evaluate(text)
-                if result is None:
-                    errors += 1
-                else:
-                    score, criteria, from_cache = result
-                    if db.judgment_add(
-                        doc_id,
-                        document.get("lang"),
-                        score,
-                        criteria,
-                        client.model,
-                        rubric_version,
-                    ):
-                        judged += 1
-                        scores.append(score)
-                        if from_cache:
-                            cached_responses += 1
-                    else:
-                        skipped += 1
-        if progress is not None:
-            progress(index, total)
+                judgment_buffer.append(
+                    {
+                        "doc_id": doc_id,
+                        "lang": document.get("lang"),
+                        "score": score_from_criteria(values, judge.rubric),
+                        "criteria": values,
+                        "model": client.model,
+                        "rubric_version": rubric_version,
+                    }
+                )
+                judged += 1
+                scores.append(score_from_criteria(values, judge.rubric))
+                cached_responses += 1
+        else:
+            pending.append((document, text, key))
+
+    def record(document: dict[str, Any], key: str, response: str) -> None:
+        nonlocal judged, errors
+        cache_buffer.append((key, response))
+        values = parse_scores(response, judge.rubric)
+        if values is None:
+            errors += 1
+            return
+        judgment_buffer.append(
+            {
+                "doc_id": int(document["id"]),
+                "lang": document.get("lang"),
+                "score": score_from_criteria(values, judge.rubric),
+                "criteria": values,
+                "model": client.model,
+                "rubric_version": rubric_version,
+            }
+        )
+        judged += 1
+        scores.append(score_from_criteria(values, judge.rubric))
+
+    if pending:
+        prompt_args = [
+            (
+                [
+                    {
+                        "role": "user",
+                        "content": build_prompt(judge.rubric, text, max_chars),
+                    }
+                ],
+                0.0,
+                120,
+            )
+            for _, text, _ in pending
+        ]
+        executor = ThreadPoolExecutor(max_workers=max(1, workers))
+        futures = {
+            executor.submit(client.chat, *args): (document, key)
+            for args, (document, _, key) in zip(prompt_args, pending)
+        }
+        done = 0
+        for future in as_completed(futures):
+            document, key = futures[future]
+            done += 1
+            try:
+                response = future.result()
+            except Exception:
+                errors += 1
+            else:
+                record(document, key, response)
+            if len(judgment_buffer) >= 200 or len(cache_buffer) >= 200:
+                flush()
+            if progress is not None:
+                progress(done, len(pending))
+        executor.shutdown()
+
+    flush()
     return {
-        "documents_seen": total,
+        "documents_seen": len(documents),
         "judged": judged,
         "skipped_existing": skipped,
         "errors": errors,
@@ -219,4 +292,5 @@ def judge_documents(
         "mean_score": round(sum(scores) / len(scores), 4) if scores else None,
         "model": client.model,
         "rubric_version": rubric_version,
+        "workers": workers,
     }

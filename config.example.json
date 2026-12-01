@@ -48,6 +48,7 @@
   "judge": {
     "rubric_version": "v1",
     "weight_floor": 0.05,
-    "max_chars": 4000
+    "max_chars": 4000,
+    "workers": 4
   }
 }

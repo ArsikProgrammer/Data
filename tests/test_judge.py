@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import threading
 from pathlib import Path
 
 from training_pipeline.build import build_dataset
@@ -26,11 +27,13 @@ class FakeClient:
     def __init__(self, replies: list[str]):
         self._replies = list(replies)
         self.calls = 0
+        self._lock = threading.Lock()
 
     def chat(self, messages, temperature: float = 0.0, max_tokens: int = 200) -> str:
-        reply = self._replies[self.calls] if self.calls < len(self._replies) else self._replies[-1]
-        self.calls += 1
-        return reply
+        with self._lock:
+            index = min(self.calls, len(self._replies) - 1)
+            self.calls += 1
+            return self._replies[index]
 
 
 def _add_document(db: Database, tmp_path: Path, name: str, text: str) -> int:
@@ -117,46 +120,57 @@ def test_judge_documents_provenance(tmp_path: Path) -> None:
     first_id = _add_document(db, tmp_path, "first", TEXT)
     second_id = _add_document(db, tmp_path, "second", TEXT + " Ещё одно предложение.")
     client = FakeClient([GOOD_JSON])
-    summary = judge_documents(db, client, db.documents(status="kept"))
+    summary = judge_documents(db, client, db.documents(status="kept"), workers=2)
     assert summary["judged"] == 2
     assert summary["errors"] == 0
     assert summary["rubric_version"] == "v1"
     assert summary["mean_score"] == round(11 / 12, 4)
+    assert client.calls == 2
 
     scores = db.judgment_scores("ru")
     assert set(scores) == {first_id, second_id}
     assert scores[first_id]["model"] == "fake-model"
 
-    second_run = judge_documents(db, client, db.documents(status="kept"))
+    second_run = judge_documents(db, client, db.documents(status="kept"), workers=2)
     assert second_run["judged"] == 0
     assert second_run["skipped_existing"] == 2
+    assert client.calls == 2
 
     exported = db.judgments("ru")
     assert len(exported) == 2
     assert json.loads(exported[0]["criteria"])["coherence"] == 3
 
 
-def test_judge_layer_downweights_in_build(tmp_path: Path) -> None:
+def test_judge_parallel_produces_same_results(tmp_path: Path) -> None:
+    db = Database(tmp_path / "parallel.db")
+    _add_document(db, tmp_path, "first", TEXT)
+    _add_document(db, tmp_path, "second", TEXT + " Ещё одно предложение здесь.")
+    _add_document(db, tmp_path, "third", TEXT + " И третье предложение тоже.")
+    client = FakeClient([GOOD_JSON])
+    summary = judge_documents(db, client, db.documents(status="kept"), workers=4)
+    assert summary["judged"] == 3
+    assert summary["errors"] == 0
+    assert len(db.judgment_scores("ru")) == 3
+
+
+def test_judge_weights_relative_to_mean(tmp_path: Path) -> None:
     db = Database(tmp_path / "build.db")
-    strong_id = _add_document(db, tmp_path, "strong", TEXT)
-    weak_id = _add_document(db, tmp_path, "weak", TEXT + " Другое содержимое для отличия.")
-    db.judgment_add(
-        weak_id,
-        "ru",
-        score=0.1,
-        criteria={"coherence": 1, "informativeness": 0, "cleanliness": 0, "language_purity": 0},
-        model="fake-model",
-        rubric_version="v1",
-    )
+    weak_id = _add_document(db, tmp_path, "weak", TEXT)
+    strong_id = _add_document(db, tmp_path, "strong", TEXT + " Другое содержимое для отличия.")
+    other_id = _add_document(db, tmp_path, "other", TEXT + " Третий текст документа.")
+    criteria = {"coherence": 2, "informativeness": 2, "cleanliness": 2, "language_purity": 2}
+    db.judgment_add(weak_id, "ru", 0.2, criteria, "fake-model", "v1")
+    db.judgment_add(strong_id, "ru", 0.9, criteria, "fake-model", "v1")
     out_dir = tmp_path / "build"
     manifest = build_dataset(db, Config(), "ru", 10_000, None, out_dir)
-    assert manifest["judge_summary"] is not None
-    assert manifest["judge_summary"]["scored_documents"] == 1
-    assert manifest["judge_summary"]["coverage"] == 0.5
+    assert manifest["judge_summary"]["scored_documents"] == 2
+    assert manifest["judge_summary"]["coverage"] == round(2 / 3, 4)
+    assert manifest["judge_summary"]["unjudged_multiplier"] == 0.55
+    assert manifest["sampler"]["name"] == "weighted-a-res"
     records = [
         json.loads(line)
         for line in (out_dir / "train.jsonl").read_text(encoding="utf-8").splitlines()
         if line.strip()
     ]
     weights = {record["doc_id"]: record["weight"] for record in records}
-    assert weights[weak_id] < weights[strong_id]
+    assert weights[weak_id] < weights[other_id] < weights[strong_id]

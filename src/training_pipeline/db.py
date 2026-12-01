@@ -337,6 +337,15 @@ class Database:
         )
         self.conn.commit()
 
+    def cache_set_many(self, items: list[tuple[str, str]]) -> None:
+        if not items:
+            return
+        self.conn.executemany(
+            "INSERT OR REPLACE INTO llm_cache (key, response, created_at) VALUES (?, ?, ?)",
+            [(key, response, _now()) for key, response in items],
+        )
+        self.conn.commit()
+
     def judgment_add(
         self,
         doc_id: int,
@@ -365,6 +374,30 @@ class Database:
             return False
         self.conn.commit()
         return True
+
+    def judgment_add_many(self, rows: list[dict[str, Any]]) -> int:
+        if not rows:
+            return 0
+        before = self.conn.total_changes
+        self.conn.executemany(
+            """INSERT OR IGNORE INTO judgments
+            (doc_id, lang, score, criteria, model, rubric_version, created_at)
+            VALUES (?, ?, ?, ?, ?, ?, ?)""",
+            [
+                (
+                    row["doc_id"],
+                    row.get("lang"),
+                    row["score"],
+                    json.dumps(row["criteria"], ensure_ascii=False),
+                    row.get("model"),
+                    row["rubric_version"],
+                    _now(),
+                )
+                for row in rows
+            ],
+        )
+        self.conn.commit()
+        return self.conn.total_changes - before
 
     def judgment_exists(self, doc_id: int, model: str | None, rubric_version: str) -> bool:
         row = self.conn.execute(

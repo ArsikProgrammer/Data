@@ -51,6 +51,20 @@ def profile_needs(profile: dict[str, Any] | None) -> dict[str, float]:
     return needs
 
 
+SAMPLER_NAME = "weighted-a-res"
+SAMPLER_VERSION = 1
+
+
+def weighted_sample_order(weights: list[float], rng: random.Random) -> list[int]:
+    keyed: list[tuple[float, int]] = []
+    for index, weight in enumerate(weights):
+        safe_weight = max(weight, 1e-9)
+        key = rng.random() ** (1.0 / safe_weight)
+        keyed.append((key, index))
+    keyed.sort(reverse=True)
+    return [index for _, index in keyed]
+
+
 def _read_text(document: dict[str, Any]) -> str:
     path = document.get("path_text")
     if not path:
@@ -79,6 +93,10 @@ def build_dataset(
     needs = profile_needs(profile)
     rng = random.Random(config.build.seed)
     judgment_data = db.judgment_scores(lang)
+    judged_scores = [row["score"] for row in judgment_data.values()]
+    unjudged_multiplier = (
+        sum(judged_scores) / len(judged_scores) if judged_scores else 1.0
+    )
 
     weights: list[float] = []
     tags_per_doc: list[list[str]] = []
@@ -91,18 +109,19 @@ def build_dataset(
                 bonus += needs.get(dimension, 0.0)
         judgment = judgment_data.get(int(document["id"]))
         judge_multiplier = (
-            max(config.judge.weight_floor, judgment["score"]) if judgment else 1.0
+            max(config.judge.weight_floor, judgment["score"])
+            if judgment
+            else unjudged_multiplier
         )
         weights.append(bonus * (document.get("quality_score") or 1.0) * judge_multiplier)
 
-    remaining = list(range(len(documents)))
-    chosen: list[int] = []
     estimated_tokens = 0
-    while remaining and estimated_tokens < target_tokens:
-        pick = rng.choices(remaining, weights=[weights[index] for index in remaining], k=1)[0]
-        remaining.remove(pick)
-        chosen.append(pick)
-        estimated_tokens += estimate_tokens(texts[pick])
+    chosen: list[int] = []
+    for index in weighted_sample_order(weights, rng):
+        if estimated_tokens >= target_tokens:
+            break
+        chosen.append(index)
+        estimated_tokens += estimate_tokens(texts[index])
 
     out_path = Path(out_dir)
     out_path.mkdir(parents=True, exist_ok=True)
@@ -140,6 +159,7 @@ def build_dataset(
             "scored_documents": len(scored_documents),
             "coverage": round(len(scored_documents) / len(documents), 4),
             "mean_score": round(sum(scored_values) / len(scored_values), 4),
+            "unjudged_multiplier": round(unjudged_multiplier, 4),
             "models": sorted(
                 {
                     row["model"]
@@ -172,6 +192,7 @@ def build_dataset(
         if profile
         else None,
         "judge_summary": judge_summary,
+        "sampler": {"name": SAMPLER_NAME, "version": SAMPLER_VERSION},
         "needs": needs,
         "license_summary": dict(license_counter),
         "tag_summary": dict(tag_counter),

@@ -2,9 +2,10 @@ from __future__ import annotations
 
 import hashlib
 import json
+import random
 from pathlib import Path
 
-from training_pipeline.build import build_dataset, dimension_tags, estimate_tokens
+from training_pipeline.build import build_dataset, dimension_tags, estimate_tokens, weighted_sample_order
 from training_pipeline.config import Config
 from training_pipeline.db import Database
 
@@ -77,3 +78,34 @@ def test_build_without_documents_raises(tmp_path: Path) -> None:
         assert "no kept documents" in str(error)
     else:
         raise AssertionError("expected ValueError")
+
+
+def test_weighted_sample_order_is_full_permutation() -> None:
+    order = weighted_sample_order([1.0, 2.0, 0.5, 3.0], random.Random(7))
+    assert sorted(order) == [0, 1, 2, 3]
+
+
+def test_build_sampling_deterministic_and_versioned(tmp_path: Path) -> None:
+    db = Database(tmp_path / "det.db")
+    for index in range(4):
+        _add_document(
+            db,
+            tmp_path,
+            GENERAL_TEXT + f" Ещё одно предложение номер {index} для объёма.",
+            f"doc{index}",
+        )
+    first = build_dataset(db, Config(), "ru", 10_000, None, tmp_path / "build1")
+    second = build_dataset(db, Config(), "ru", 10_000, None, tmp_path / "build2")
+    ids1 = [
+        json.loads(line)["doc_id"]
+        for line in (tmp_path / "build1" / "train.jsonl").read_text(encoding="utf-8").splitlines()
+        if line.strip()
+    ]
+    ids2 = [
+        json.loads(line)["doc_id"]
+        for line in (tmp_path / "build2" / "train.jsonl").read_text(encoding="utf-8").splitlines()
+        if line.strip()
+    ]
+    assert ids1 == ids2
+    assert first["sampler"] == {"name": "weighted-a-res", "version": 1}
+    assert second["sampler"] == first["sampler"]

@@ -386,12 +386,14 @@ def cmd_judge(args: argparse.Namespace) -> None:
         timeout=config.diagnose.timeout,
     )
     rubric_version = args.rubric_version or config.judge.rubric_version
+    workers = args.workers if args.workers is not None else config.judge.workers
     summary = judge_documents(
         db,
         client,
         documents,
         rubric_version=rubric_version,
         max_chars=config.judge.max_chars,
+        workers=workers,
         progress=lambda index, total: print(
             f"judge {index}/{total}", file=sys.stderr
         ),
@@ -506,6 +508,7 @@ def main(argv: list[str] | None = None) -> None:
     judge.add_argument("--api-key-env", default="LLM_API_KEY")
     judge.add_argument("--sample", type=int, default=0)
     judge.add_argument("--seed", type=int, default=None)
+    judge.add_argument("--workers", type=int, default=None)
     judge.add_argument("--rubric-version", default=None)
     judge.add_argument("--min-quality", type=float, default=None)
     judge.add_argument("--export-labels", default=None)

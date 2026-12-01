@@ -48,6 +48,7 @@ class JudgeConfig:
     rubric_version: str = "v1"
     weight_floor: float = 0.05
     max_chars: int = 4000
+    workers: int = 4
 
 
 @dataclass
