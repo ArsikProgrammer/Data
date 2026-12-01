@@ -1,0 +1,53 @@
+{
+  "languages": ["ru", "kk", "en"],
+  "seed_dir": "seeds",
+  "data_dir": "data",
+  "strict_languages": true,
+  "strict_licenses": true,
+  "allowed_licenses": [
+    "CC-BY-4.0",
+    "CC-BY-SA-4.0",
+    "CC-BY-SA-3.0",
+    "CC-BY-3.0",
+    "CC0-1.0",
+    "PDM-1.0",
+    "MIT",
+    "Apache-2.0"
+  ],
+  "user_agent": "training-pipeline/0.1 (language data curation)",
+  "politeness_delay": 0.5,
+  "quality": {
+    "min_words": 50,
+    "max_words": 100000,
+    "min_mean_word_len": 3.0,
+    "max_mean_word_len": 10.0,
+    "max_symbol_word_ratio": 0.1,
+    "max_bullet_line_ratio": 0.9,
+    "max_ellipsis_line_ratio": 0.3,
+    "min_alpha_line_ratio": 0.8,
+    "min_terminal_punctuation_ratio": 0.7,
+    "min_sentences": 3,
+    "max_brace_ratio": 0.1,
+    "min_unique_line_ratio": 0.7
+  },
+  "dedup": {
+    "shingle_size": 5,
+    "num_hashes": 128,
+    "bands": 16,
+    "threshold": 0.8
+  },
+  "diagnose": {
+    "pass_threshold": 0.6,
+    "timeout": 60.0,
+    "max_tokens": 200
+  },
+  "build": {
+    "seed": 1337,
+    "min_quality": 1.0
+  },
+  "judge": {
+    "rubric_version": "v1",
+    "weight_floor": 0.05,
+    "max_chars": 4000
+  }
+}

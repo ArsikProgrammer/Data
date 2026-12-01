@@ -1,0 +1,24 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "training-pipeline"
+version = "0.1.0"
+description = "Language-targeted fine-tuning data pipeline driven by model weakness diagnostics"
+requires-python = ">=3.10"
+dependencies = []
+
+[project.optional-dependencies]
+extract = ["trafilatura>=1.6"]
+dev = ["pytest>=7"]
+
+[project.scripts]
+training-pipeline = "training_pipeline.cli:main"
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+pythonpath = ["src"]
